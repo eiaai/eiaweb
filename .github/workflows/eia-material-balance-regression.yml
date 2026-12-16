@@ -1,0 +1,145 @@
+name: EIA material balance migration and regression
+on:
+  push:
+    branches: [main]
+    paths:
+      - '物料平衡网页/**'
+      - '.github/workflows/eia-material-balance-regression.yml'
+  workflow_dispatch:
+    inputs:
+      bootstrap:
+        description: '一次性补齐原始历史档案（完成后正常测试无需此项）'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: eia-material-balance-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  bootstrap:
+    name: One-time import of exact original files
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Copy original material balance archive only, without overwriting
+        env:
+          ORIGINAL_SHA: d62dabcddf9620720a206ee04bccbc75bc2fe4f0
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker=.github/eia-import-complete.json
+          if [ -f "$marker" ]; then
+            echo 'Already imported. No external repository access.'
+            exit 0
+          fi
+          # Never silently restore a deleted marker after a successful import.
+          if git log --all --format=%H -- "$marker" | grep -q .; then
+            echo 'Import marker was removed; refusing to restore automatically.'
+            exit 1
+          fi
+          git clone --no-checkout --filter=blob:none https://github.com/rocstarliu-crypto/test.git "$RUNNER_TEMP/eia-original"
+          git -C "$RUNNER_TEMP/eia-original" checkout --detach "$ORIGINAL_SHA"
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess, os, shutil, hashlib, json
+          orig=Path(os.environ['RUNNER_TEMP'])/'eia-original'
+          project=Path('物料平衡网页')
+          raw=subprocess.check_output(['git','-C',str(orig),'ls-tree','-r','-z','HEAD','--',str(project)])
+          files={}
+          for e in raw.split(b'\0'):
+              if not e: continue
+              meta,name=e.split(b'\t',1)
+              mode,typ,sha=meta.decode().split()
+              assert mode=='100644' and typ=='blob',name
+              p=Path(os.fsdecode(name)); data=(orig/p).read_bytes()
+              assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==sha,str(p)
+              if p.exists():
+                  assert p.is_file() and p.read_bytes()==data, f'Existing file conflict: {p}'
+              else:
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  shutil.copyfile(orig/p,p)
+              files[str(p)]=sha
+          assert len(files)==141,len(files)
+          Path('.github/eia-import-complete.json').write_text(json.dumps({'source_commit':os.environ['ORIGINAL_SHA'],'files':files},ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+          print('PASS all 141 files copied or already byte-identical')
+          PY
+          git add -- '物料平衡网页' "$marker"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Import complete material-balance archive and freeze original file identities'
+          git push origin HEAD:main
+  verify:
+    name: Own-repository regression and integrity
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Protect immutable imported history
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib,json
+          m=json.loads(Path('.github/eia-import-complete.json').read_text())
+          for n,sha in m['files'].items():
+              if not n.startswith(('物料平衡网页/正式版本/','物料平衡网页/历史档案/')): continue
+              b=Path(n).read_bytes()
+              assert hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()==sha,n
+          print('PASS immutable original historical artifacts')
+          PY
+          anchor=$(git log --diff-filter=A --format=%H -- .github/eia-import-complete.json | tail -1)
+          test -n "$anchor"
+          git diff --name-status "$anchor" HEAD -- '物料平衡网页/正式版本' '物料平衡网页/历史档案' | tee /tmp/history-diff.txt
+          if grep -v '^A[[:space:]]' /tmp/history-diff.txt | grep -q .; then exit 1; fi
+      - name: Original release verification
+        working-directory: 物料平衡网页
+        run: python scripts/verify_release.py
+      - name: Repeat frozen and functional regression on all three versions
+        working-directory: 物料平衡网页
+        shell: bash
+        run: |
+          set -euo pipefail
+          base='正式版本/V1.4.7/EIA_Material_Balance_V1.4.7_Project_A.html'
+          for v in 1.4.7 1.5.0 1.5.1; do
+            file="正式版本/V$v/EIA_Material_Balance_V${v}_Project_A.html"
+            node tests/Regression_Test.cjs "$base" "$file"
+            node tests/Frozen_Baseline.cjs verify "$file" tests/baseline-v147.json .
+          done
+  browser:
+    name: Own-repository real Chromium
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save playwright@1.51.1 && npx playwright install --with-deps chromium
+      - name: V1.5.1 approved interactions
+        run: node '物料平衡网页/正式版本/V1.5.1/测试成果/Approved_Browser.cjs' '物料平衡网页/正式版本/V1.5.1/EIA_Material_Balance_V1.5.1_Project_A.html' browser151
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eiaweb-chromium
+          path: browser151/*.png

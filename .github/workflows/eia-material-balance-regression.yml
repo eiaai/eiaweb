@@ -1,90 +1,25 @@
-name: EIA material balance migration and regression
+name: EIA material balance regression
 on:
   push:
     branches: [main]
     paths:
       - '物料平衡网页/**'
       - '.github/workflows/eia-material-balance-regression.yml'
+      - '.github/eia-import-complete.json'
   workflow_dispatch:
-    inputs:
-      bootstrap:
-        description: '一次性补齐原始历史档案（完成后正常测试无需此项）'
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
   group: eia-material-balance-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  bootstrap:
-    name: One-time import of exact original files
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Copy original material balance archive only, without overwriting
-        env:
-          ORIGINAL_SHA: d62dabcddf9620720a206ee04bccbc75bc2fe4f0
-          BOOTSTRAP: ${{ inputs.bootstrap }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          marker=.github/eia-import-complete.json
-          if [ -f "$marker" ]; then
-            echo 'Already imported. No external repository access.'
-            exit 0
-          fi
-          # Never silently restore a deleted marker after a successful import.
-          if git log --all --format=%H -- "$marker" | grep -q .; then
-            echo 'Import marker was removed; refusing to restore automatically.'
-            exit 1
-          fi
-          git clone --no-checkout --filter=blob:none https://github.com/rocstarliu-crypto/test.git "$RUNNER_TEMP/eia-original"
-          git -C "$RUNNER_TEMP/eia-original" checkout --detach "$ORIGINAL_SHA"
-          python - <<'PY'
-          from pathlib import Path
-          import subprocess, os, shutil, hashlib, json
-          orig=Path(os.environ['RUNNER_TEMP'])/'eia-original'
-          project=Path('物料平衡网页')
-          raw=subprocess.check_output(['git','-C',str(orig),'ls-tree','-r','-z','HEAD','--',str(project)])
-          files={}
-          for e in raw.split(b'\0'):
-              if not e: continue
-              meta,name=e.split(b'\t',1)
-              mode,typ,sha=meta.decode().split()
-              assert mode=='100644' and typ=='blob',name
-              p=Path(os.fsdecode(name)); data=(orig/p).read_bytes()
-              assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==sha,str(p)
-              if p.exists():
-                  assert p.is_file() and p.read_bytes()==data, f'Existing file conflict: {p}'
-              else:
-                  p.parent.mkdir(parents=True,exist_ok=True)
-                  shutil.copyfile(orig/p,p)
-              files[str(p)]=sha
-          assert len(files)==141,len(files)
-          Path('.github/eia-import-complete.json').write_text(json.dumps({'source_commit':os.environ['ORIGINAL_SHA'],'files':files},ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
-          print('PASS all 141 files copied or already byte-identical')
-          PY
-          git add -- '物料平衡网页' "$marker"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'Import complete material-balance archive and freeze original file identities'
-          git push origin HEAD:main
   verify:
     name: Own-repository regression and integrity
-    needs: bootstrap
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
@@ -105,10 +40,15 @@ jobs:
               assert hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()==sha,n
           print('PASS immutable original historical artifacts')
           PY
-          anchor=$(git log --diff-filter=A --format=%H -- .github/eia-import-complete.json | tail -1)
-          test -n "$anchor"
+          anchor=2374724cf15f24b994bbd2fbfc6950f66d50f0c5
+          git cat-file -e "$anchor^{commit}"
           git diff --name-status "$anchor" HEAD -- '物料平衡网页/正式版本' '物料平衡网页/历史档案' | tee /tmp/history-diff.txt
           if grep -v '^A[[:space:]]' /tmp/history-diff.txt | grep -q .; then exit 1; fi
+          BEFORE="${{ github.event.before }}"
+          if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git diff --name-status "$BEFORE" HEAD -- '物料平衡网页/正式版本' '物料平衡网页/历史档案' | tee /tmp/recent-history-diff.txt
+            if grep -v '^A[[:space:]]' /tmp/recent-history-diff.txt | grep -q .; then exit 1; fi
+          fi
       - name: Original release verification
         working-directory: 物料平衡网页
         run: python scripts/verify_release.py
@@ -125,13 +65,11 @@ jobs:
           done
   browser:
     name: Own-repository real Chromium
-    needs: bootstrap
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

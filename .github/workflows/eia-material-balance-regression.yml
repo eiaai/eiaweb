@@ -42,6 +42,7 @@ jobs:
           PY
           anchor=2374724cf15f24b994bbd2fbfc6950f66d50f0c5
           git cat-file -e "$anchor^{commit}"
+          git diff --exit-code "$anchor" HEAD -- .github/eia-import-complete.json
           git diff --name-status "$anchor" HEAD -- '物料平衡网页/正式版本' '物料平衡网页/历史档案' | tee /tmp/history-diff.txt
           if grep -v '^A[[:space:]]' /tmp/history-diff.txt | grep -q .; then exit 1; fi
           BEFORE="${{ github.event.before }}"
@@ -69,7 +70,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-        with:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

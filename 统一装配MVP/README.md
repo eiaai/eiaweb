@@ -16,10 +16,14 @@
 - `create_demo.py` 生成模拟 A/B Word、图片和数据
 - `test_e2e.py` 端到端自动回归测试
 - `run_demo.py` 一次生成检查版和正式版演示成果
+- `运行统一装配MVP.bat` Windows 双击入口
+- `运行端到端测试.bat` Windows 双击测试入口
 - `demo_data/` 模拟输入输出目录（运行后生成）
 - `test_output/` 测试输出与 JSON 校核报告
 
 ## 最小操作流程
+
+Windows 用户先双击 `运行统一装配MVP.bat`。程序会使用 `demo_data` 中的模拟 A/B 文件，输出检查版、正式版和 JSON 校核报告。需要命令行时再使用下面的 Python 命令。
 
 ```bash
 python create_demo.py

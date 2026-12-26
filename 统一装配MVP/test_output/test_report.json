@@ -1,0 +1,78 @@
+{
+  "status": "PASS",
+  "cases": {
+    "all": {
+      "source": "/workspace/scratch/5f9a9128205e/统一装配MVP/test_output/all/data/source_B.docx",
+      "target": "/workspace/scratch/5f9a9128205e/统一装配MVP/test_output/all/data/target_A.docx",
+      "output": "/workspace/scratch/5f9a9128205e/统一装配MVP/test_output/all/assembled_all.docx",
+      "anchor": "[[EIA_INSERT:WATER_SECTION]]",
+      "mode": "all",
+      "source_start": null,
+      "source_end": null,
+      "inserted_block_count": 8,
+      "inserted_image_relationship_count": 1,
+      "inserted_colored_run_count": 16,
+      "insert_color": "FF0000",
+      "anchor_removed": true,
+      "engine": "python-docx + OOXML deep-copy (Aspose insert_document style MVP)"
+    },
+    "partial": {
+      "source": "/workspace/scratch/5f9a9128205e/统一装配MVP/test_output/partial/data/source_B.docx",
+      "target": "/workspace/scratch/5f9a9128205e/统一装配MVP/test_output/partial/data/target_A.docx",
+      "output": "/workspace/scratch/5f9a9128205e/统一装配MVP/test_output/partial/assembled_partial.docx",
+      "anchor": "[[EIA_INSERT:WATER_SECTION]]",
+      "mode": "partial",
+      "source_start": "[[EIA_SOURCE_START]]",
+      "source_end": "[[EIA_SOURCE_END]]",
+      "inserted_block_count": 5,
+      "inserted_image_relationship_count": 1,
+      "inserted_colored_run_count": 13,
+      "insert_color": "FF0000",
+      "anchor_removed": true,
+      "engine": "python-docx + OOXML deep-copy (Aspose insert_document style MVP)"
+    },
+    "formal": {
+      "source": "/workspace/scratch/5f9a9128205e/统一装配MVP/test_output/formal/source_B.docx",
+      "target": "/workspace/scratch/5f9a9128205e/统一装配MVP/test_output/formal/target_A.docx",
+      "output": "/workspace/scratch/5f9a9128205e/统一装配MVP/test_output/formal/assembled_formal.docx",
+      "anchor": "[[EIA_INSERT:WATER_SECTION]]",
+      "mode": "all",
+      "source_start": null,
+      "source_end": null,
+      "inserted_block_count": 8,
+      "inserted_image_relationship_count": 1,
+      "inserted_colored_run_count": 16,
+      "insert_color": "000000",
+      "anchor_removed": true,
+      "engine": "python-docx + OOXML deep-copy (Aspose insert_document style MVP)"
+    },
+    "manual_edit_rerun": {
+      "source": "/workspace/scratch/5f9a9128205e/统一装配MVP/test_output/modified_source/source_B_edited.docx",
+      "target": "/workspace/scratch/5f9a9128205e/统一装配MVP/test_output/all/data/target_A.docx",
+      "output": "/workspace/scratch/5f9a9128205e/统一装配MVP/test_output/modified_source/assembled_after_manual_edit.docx",
+      "anchor": "[[EIA_INSERT:WATER_SECTION]]",
+      "mode": "all",
+      "source_start": null,
+      "source_end": null,
+      "inserted_block_count": 8,
+      "inserted_image_relationship_count": 1,
+      "inserted_colored_run_count": 16,
+      "insert_color": "FF0000",
+      "anchor_removed": true,
+      "engine": "python-docx + OOXML deep-copy (Aspose insert_document style MVP)"
+    }
+  },
+  "checks": [
+    "目标文档原有文字保留",
+    "目标锚点替换",
+    "源文档段落和表格插入",
+    "源文档模拟图片关系复制",
+    "程序新增文字红色",
+    "全部装配与部分装配分别验证",
+    "JSON 校核报告可读取",
+    "目标模板既有书签开始/结束节点数量保持不变",
+    "输出 DOCX ZIP 完整性通过",
+    "正式版参数将新增内容改为黑色，并且不再存在红色新增运行",
+    "人工修改源文档数字后再次运行，输出反映 1500 而不是旧值 1200"
+  ]
+}

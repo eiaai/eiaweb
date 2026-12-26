@@ -26,14 +26,45 @@ except ImportError:
     print("缺少 lxml。请先运行：python -m pip install lxml", file=sys.stderr)
     raise
 
-VERSION = "V3.2-WATER-COMPACT"
+VERSION = "V3.2.1-WATER-TRICOLOR"
 ROOT = Path(__file__).resolve().parent
 DEFAULT_EXCEL = ROOT / "给排水专题_唯一数据入口.xlsx"
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 XML = "{http://www.w3.org/XML/1998/namespace}"
 NS = {"w": W[1:-1]}
 PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
-GENERATED_TEXT_COLOR = "FF0000"
+# 颜色约定
+# 红色表示 Excel 中由环评师维护的变量，蓝色表示程序计算结果，黑色表示模板固定内容。
+MANUAL_TEXT_COLOR = "FF0000"
+CALCULATED_TEXT_COLOR = "2F67D8"
+FIXED_TEXT_COLOR = "000000"
+
+# 文字模板占位符的语义颜色。未列入的占位符默认按人工维护变量处理，避免把新字段静默标成计算结果。
+CALCULATED_FIELDS = {
+    "新鲜水量", "回用水量", "其他水量", "总用水量", "损耗量", "排水量",
+    "新鲜水总量", "回用水总量", "其他水总量", "废水总量", "入站水量",
+}
+
+
+def field_color(field, overrides=None):
+    if overrides and field in overrides:
+        return overrides[field]
+    return CALCULATED_TEXT_COLOR if field in CALCULATED_FIELDS else MANUAL_TEXT_COLOR
+
+
+def normalize_color(value):
+    """兼容旧的 True/False 标记，并统一到明确的三色值。"""
+    if value is True:
+        return MANUAL_TEXT_COLOR
+    if value is False or value is None:
+        return FIXED_TEXT_COLOR
+    if value in {"manual", "variable", "red"}:
+        return MANUAL_TEXT_COLOR
+    if value in {"calculated", "calc", "blue"}:
+        return CALCULATED_TEXT_COLOR
+    if value in {"fixed", "black"}:
+        return FIXED_TEXT_COLOR
+    return str(value)
 
 
 def text_of(el):
@@ -156,8 +187,8 @@ def _normalize_segments(segments):
     return [(text, variable) for text, variable in result if text]
 
 
-def render_segments(templates, key, values):
-    """拆分模板固定话术和变量，固定话术黑色，变量红色。"""
+def render_segments(templates, key, values, color_overrides=None):
+    """拆分模板固定话术和变量，固定话术黑色，人工变量红色，计算结果蓝色。"""
     if key not in templates:
         raise ValueError(f"文字模板缺少键：{key}")
     raw = templates[key]
@@ -173,8 +204,10 @@ def render_segments(templates, key, values):
         value = values[field]
         if isinstance(value, list):
             result.extend(value)
+        elif isinstance(value, tuple) and len(value) == 2:
+            result.append((str(value[0]), normalize_color(value[1])))
         else:
-            result.append((str(value), True))
+            result.append((str(value), field_color(field, color_overrides)))
         cursor = match.end()
     if cursor < len(raw):
         result.append((raw[cursor:], False))
@@ -205,7 +238,7 @@ def set_run_color(run, color):
 
 
 def mark_generated_run(run):
-    set_run_color(run, GENERATED_TEXT_COLOR)
+    set_run_color(run, CALCULATED_TEXT_COLOR)
 
 
 def calc_text(templates, prefix, method, base, base_unit, factor, factor_unit, digits):
@@ -215,7 +248,9 @@ def calc_text(templates, prefix, method, base, base_unit, factor, factor_unit, d
         return render_segments(templates, f"CALC_{prefix}_FACTOR", {
             "基数": fmt(base, digits), "基数单位": base_unit,
             "系数": fmt(factor, digits), "系数单位": factor_unit,
-        })
+        }, {"基数": CALCULATED_TEXT_COLOR if prefix == "D" else MANUAL_TEXT_COLOR,
+           "基数单位": FIXED_TEXT_COLOR,
+           "系数": MANUAL_TEXT_COLOR, "系数单位": FIXED_TEXT_COLOR})
     raise ValueError(f"不支持的核算方式：{method}")
 
 
@@ -250,7 +285,7 @@ def safe_expression(value, label):
 
 def parse_supply_input(raw, row):
     text = clean(raw)
-    if not text: return 0.0, "", ""
+    if not text: return 0.0, "", "", "direct"
     formula = text
     if text.startswith("直接:") or text.startswith("直接="):
         formula = text.split(":", 1)[1] if ":" in text else text.split("=", 1)[1]
@@ -262,10 +297,11 @@ def parse_supply_input(raw, row):
                 if key.strip() in parts: parts[key.strip()] = safe_expression(value, f"第{row}行{key.strip()}水量")
         total = sum(parts.values())
         note = f"新鲜水{fmt(parts['新鲜'], 3)}m³/a，回用水{fmt(parts['回用'], 3)}m³/a，其他带入或生成水{fmt(parts['其他'], 3)}m³/a。"
-        return total, note, text
+        return total, note, text, "components"
     total = safe_expression(formula, f"第{row}行给水输入")
     note = f"给水输入公式：{text}" if any(op in text for op in ("+", "-", "*", "/", "×")) else ""
-    return total, note, text
+    mode = "formula" if any(op in text for op in ("+", "-", "*", "/", "×")) else "direct"
+    return total, note, text, mode
 
 
 def parse_drain_input(raw, total, row):
@@ -328,7 +364,7 @@ def load_data(path: Path):
         drain_route = clean(cell(water_sheet, f"F{row}"))
         pollutants = clean(cell(water_sheet, f"G{row}")) or "—"
         memo = clean(cell(water_sheet, f"H{row}"))
-        total, formula_note, _ = parse_supply_input(supply_raw, row)
+        total, formula_note, _, supply_input_mode = parse_supply_input(supply_raw, row)
         supply_on = bool(supply_raw)
         drain_method, drain_factor, drain, drain_on = parse_drain_input(drain_raw, total, row)
         if supply_on and not source: raise ValueError(f"给排水第 {row} 行未填写来源/设施")
@@ -350,10 +386,13 @@ def load_data(path: Path):
         supply_note = "；".join(x for x in (formula_note, memo) if x)
         waters.append({
             "row": row, "name": name, "key": infer_template_key(name), "supply_on": supply_on,
-            "source": source, "supply_method": "直接填量", "base": total, "base_unit": "m³/a", "factor": 1.0, "factor_unit": "",
+            "source": source, "supply_method": "直接填量", "supply_input_mode": supply_input_mode,
+            "supply_result_color": MANUAL_TEXT_COLOR if supply_input_mode == "direct" else CALCULATED_TEXT_COLOR,
+            "base": total, "base_unit": "m³/a", "factor": 1.0, "factor_unit": "",
             "fresh": total, "reuse": 0.0, "other": 0.0, "total": total, "loss_target": loss_target,
             "drain_on": drain_on and drain > 0, "drain_name": name.replace("用水", "废水") if "用水" in name else name + "废水",
             "drain_method": drain_method, "drain_factor": drain_factor, "direct_drain": drain, "drain": drain,
+            "drain_result_color": MANUAL_TEXT_COLOR if drain_method == "直接填量" else CALCULATED_TEXT_COLOR,
             "pollutants": pollutants, "collection": collection, "destination": destination, "station": "污水站" in drain_route,
             "supply_note": supply_note, "drain_note": memo, "memo": memo, "loss": total - drain if supply_on else 0.0,
             "phase_supply_1": phase_supply_1, "phase_supply_2": phase_supply_2, "phase_drain_1": phase_drain_1, "phase_drain_2": phase_drain_2,
@@ -363,7 +402,7 @@ def load_data(path: Path):
             "water_on": enabled(settings.get("生成给排水", 1))}
 
 def paragraph_clone(source, content):
-    """继承原段落格式，固定话术黑色、Excel变量红色。"""
+    """继承原段落格式，固定话术黑色、人工变量红色、计算结果蓝色。"""
     result = copy.deepcopy(source)
     donor = next((r for r in result.iter(W + "r") if r.find(W + "rPr") is not None), None)
     if donor is None:
@@ -372,12 +411,12 @@ def paragraph_clone(source, content):
     for child in list(result):
         if child.tag != W + "pPr":
             result.remove(child)
-    segments = content if isinstance(content, list) else [(str(content), True)]
-    for text, is_variable in segments:
+    segments = content if isinstance(content, list) else [(str(content), FIXED_TEXT_COLOR)]
+    for text, color in segments:
         run = LX.SubElement(result, W + "r")
         if run_properties is not None:
             run.append(copy.deepcopy(run_properties))
-        set_run_color(run, GENERATED_TEXT_COLOR if is_variable else "000000")
+        set_run_color(run, normalize_color(color))
         node = LX.SubElement(run, W + "t")
         node.set(XML + "space", "preserve")
         node.text = str(text)
@@ -408,13 +447,13 @@ def set_cell_text(row, index, value):
     for child in list(first):
         if child.tag != W + "pPr":
             first.remove(child)
-    is_variable = True
+    color = FIXED_TEXT_COLOR
     if isinstance(value, tuple) and len(value) == 2:
-        value, is_variable = value
+        value, color = value
     run = LX.SubElement(first, W + "r")
     if properties is not None:
         run.append(properties)
-    set_run_color(run, GENERATED_TEXT_COLOR if is_variable else "000000")
+    set_run_color(run, normalize_color(color))
     text = LX.SubElement(run, W + "t")
     text.set(XML + "space", "preserve")
     text.text = str(value)
@@ -687,17 +726,29 @@ def run_acceptance_test():
             text, runs = _document_text_and_colors(output)
             if any(token in text for token in ("来源于", "按输入参数计算", "固体废物")):
                 raise RuntimeError(f"{name} 出现错误演示文本")
-            if not any(color == "FF0000" for _, color in runs):
+            if not any(color == MANUAL_TEXT_COLOR for _, color in runs):
                 raise RuntimeError(f"{name} 没有检测到红色变量")
-            if not any(text == "本项目" and color == "000000" for text, color in runs):
+            if not any(color == CALCULATED_TEXT_COLOR for _, color in runs):
+                raise RuntimeError(f"{name} 没有检测到蓝色计算结果")
+            if not any(text == "本项目" and color == FIXED_TEXT_COLOR for text, color in runs):
                 raise RuntimeError(f"{name} 固定话术没有保持黑色")
             header_runs = [(text, color) for text, color in runs if text == "序号"]
-            if any(color == "FF0000" for _, color in header_runs):
-                raise RuntimeError(f"{name} 原模板表头被误标为红色")
+            if any(color in {MANUAL_TEXT_COLOR, CALCULATED_TEXT_COLOR} for _, color in header_runs):
+                raise RuntimeError(f"{name} 原模板表头被误标为变量颜色")
+            if not any("职工生活用水" in text and color == MANUAL_TEXT_COLOR for text, color in runs):
+                raise RuntimeError(f"{name} 类别名称没有保持红色人工变量")
+            if name == "项目A":
+                if not any(text == "1485" and color == CALCULATED_TEXT_COLOR for text, color in runs):
+                    raise RuntimeError("项目A 公式给水量 1485 没有保持蓝色自动计算结果")
+                if not any(text == "2400" and color == MANUAL_TEXT_COLOR for text, color in runs):
+                    raise RuntimeError("项目A 直接填写给水量 2400 没有保持红色人工变量")
+                if not any(text == "276" and color == MANUAL_TEXT_COLOR for text, color in runs):
+                    raise RuntimeError("项目A 直接填写排水量 276 没有保持红色人工变量")
             return {
                 "output": str(output), "totals": totals,
-                "red_variable_runs": sum(color == "FF0000" for _, color in runs),
-                "black_fixed_runs": sum(color == "000000" for _, color in runs),
+                "red_manual_runs": sum(color == MANUAL_TEXT_COLOR for _, color in runs),
+                "blue_calculated_runs": sum(color == CALCULATED_TEXT_COLOR for _, color in runs),
+                "black_fixed_runs": sum(color == FIXED_TEXT_COLOR for _, color in runs),
                 "integrity": integrity,
             }
 
@@ -730,10 +781,13 @@ def water_values(data, row):
         })
     return {
         "项目名称": data["project"], "名称": row["name"], "废水名称": row["drain_name"],
-        "供水来源": row["source"], "新鲜水量": fmt(row["fresh"], digits),
-        "回用水量": fmt(row["reuse"], digits), "其他水量": fmt(row["other"], digits),
-        "总用水量": fmt(row["total"], digits), "损耗量": fmt(row["loss"], digits),
-        "排水量": fmt(row["drain"], digits), "排水系数": fmt(row["drain_factor"], digits),
+        "供水来源": row["source"], "新鲜水量": (fmt(row["fresh"], digits), row["supply_result_color"]),
+        "回用水量": (fmt(row["reuse"], digits), row["supply_result_color"]),
+        "其他水量": (fmt(row["other"], digits), row["supply_result_color"]),
+        "总用水量": (fmt(row["total"], digits), row["supply_result_color"]),
+        "损耗量": (fmt(row["loss"], digits), CALCULATED_TEXT_COLOR),
+        "排水量": (fmt(row["drain"], digits), row["drain_result_color"]),
+        "排水系数": (fmt(row["drain_factor"], digits), MANUAL_TEXT_COLOR),
         "主要污染因子": row["pollutants"], "收集方式": row["collection"],
         "排水去向": row["destination"], "给水核算说明": supply_calc,
         "排水核算说明": drain_calc, "无排水说明": no_drain,
@@ -804,11 +858,15 @@ def generate_document(data, excel_path, output_path, water_master):
                     phase1 = fmt(row["phase_supply_1"], digits) if row["phase_one_output"] and row["phase_supply_1"] else "—"
                     phase2 = fmt(row["phase_supply_2"], digits) if row["phase_two_output"] and row["phase_supply_2"] else "—"
                     table_rows.append([
-                        index, (row["name"], True), (row["source"], True), ("m³/a", False),
-                        (phase1, phase1 != "—"), (phase2, phase2 != "—"), (fmt(row["total"], digits), True),
+                        (index, FIXED_TEXT_COLOR), (row["name"], MANUAL_TEXT_COLOR),
+                        (row["source"], MANUAL_TEXT_COLOR), ("m³/a", FIXED_TEXT_COLOR),
+                        (phase1, MANUAL_TEXT_COLOR if phase1 != "—" else FIXED_TEXT_COLOR),
+                        (phase2, MANUAL_TEXT_COLOR if phase2 != "—" else FIXED_TEXT_COLOR),
+                        (fmt(row["total"], digits), row["supply_result_color"]),
                     ])
-                table_rows.append(["", ("合计", False), ("—", False), ("m³/a", False),
-                                   ("—", False), ("—", False), (fmt(water_total, digits), True)])
+                table_rows.append([("", FIXED_TEXT_COLOR), ("合计", FIXED_TEXT_COLOR), ("—", FIXED_TEXT_COLOR),
+                                   ("m³/a", FIXED_TEXT_COLOR), ("—", FIXED_TEXT_COLOR),
+                                   ("—", FIXED_TEXT_COLOR), (fmt(water_total, digits), CALCULATED_TEXT_COLOR)])
                 items.append(build_table(
                     table_donor,
                     ["序号", "项目名称", "规格", "单位", "一期消耗量", "二期消耗量", "本项目消耗量"],
@@ -827,12 +885,16 @@ def generate_document(data, excel_path, output_path, water_master):
                     phase1 = fmt(row["phase_drain_1"], digits) if row["phase_one_output"] and row["phase_drain_1"] else "—"
                     phase2 = fmt(row["phase_drain_2"], digits) if row["phase_two_output"] and row["phase_drain_2"] else "—"
                     drain_table_rows.append([
-                        index, (row["drain_name"], True),
-                        (f"{row['collection']}；{row['destination']}", True), ("m³/a", False),
-                        (phase1, phase1 != "—"), (phase2, phase2 != "—"), (fmt(row["drain"], digits), True),
+                        (index, FIXED_TEXT_COLOR), (row["drain_name"], MANUAL_TEXT_COLOR),
+                        (f"{row['collection']}；{row['destination']}", MANUAL_TEXT_COLOR),
+                        ("m³/a", FIXED_TEXT_COLOR),
+                        (phase1, MANUAL_TEXT_COLOR if phase1 != "—" else FIXED_TEXT_COLOR),
+                        (phase2, MANUAL_TEXT_COLOR if phase2 != "—" else FIXED_TEXT_COLOR),
+                        (fmt(row["drain"], digits), row["drain_result_color"]),
                     ])
-                drain_table_rows.append(["", ("合计", False), ("—", False), ("m³/a", False),
-                                         ("—", False), ("—", False), (fmt(drain_total, digits), True)])
+                drain_table_rows.append([("", FIXED_TEXT_COLOR), ("合计", FIXED_TEXT_COLOR), ("—", FIXED_TEXT_COLOR),
+                                         ("m³/a", FIXED_TEXT_COLOR), ("—", FIXED_TEXT_COLOR),
+                                         ("—", FIXED_TEXT_COLOR), (fmt(drain_total, digits), CALCULATED_TEXT_COLOR)])
                 items.append(build_table(
                     table_donor,
                     ["序号", "项目名称", "规格", "单位", "一期消耗量", "二期消耗量", "本项目消耗量"],

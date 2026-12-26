@@ -155,6 +155,10 @@ Word中修改受控XML内容后，先保存Word，再执行捕获操作。
 - 不要求另外安装Python。
 - 压缩包约35MB，解压后约85MB。
 
+eiaweb目录中的便携包因GitHub单次接口限制，按6个分卷保存。请下载同一目录下的6个 `EIA_XML_Sync_Stable_V1_完整便携包.zip.part01` 到 `part06`，以及 `合并完整便携包.py`，放在同一目录后运行合并脚本。合并后的SHA-256应为 `c663b0b37aea76335920348d33ea5bc9b42ebeaa38fb4bfa53199a58f2349a41`。
+
+当前对话中也提供了未分卷的完整便携包下载文件。
+
 ### 源码包
 
 `EIA_XML_Sync_Stable_V1_Source.zip`
@@ -290,6 +294,8 @@ Run_Demo.cmd
 ## 十三、目录文件
 
 - `EIA_XML_Sync_Stable_V1_完整便携包.zip`
+- `EIA_XML_Sync_Stable_V1_完整便携包.zip.part01` 至 `part06`
+- `合并完整便携包.py`
 - `EIA_XML_Sync_Stable_V1_Source.zip`
 - `EIA_XML_Sync_Stable_V1_后台端到端验收.md`
 - `XML管理器全面核查与功能逻辑分析_20261226.md`

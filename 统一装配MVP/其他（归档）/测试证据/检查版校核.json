@@ -1,0 +1,15 @@
+{
+  "source": "/workspace/scratch/5f9a9128205e/统一装配MVP/测试案例/源专题B.docx",
+  "target": "/workspace/scratch/5f9a9128205e/统一装配MVP/测试案例/目标模板A.docx",
+  "output": "/workspace/scratch/5f9a9128205e/统一装配MVP/成果/检查版.docx",
+  "anchor": "[[EIA_INSERT:WATER_SECTION]]",
+  "mode": "all",
+  "source_start": null,
+  "source_end": null,
+  "inserted_block_count": 8,
+  "inserted_image_relationship_count": 1,
+  "inserted_colored_run_count": 16,
+  "insert_color": "FF0000",
+  "anchor_removed": true,
+  "engine": "python-docx + OOXML deep-copy (Aspose insert_document style MVP)"
+}
